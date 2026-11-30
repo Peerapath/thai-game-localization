@@ -7,7 +7,7 @@
     {
       "name": "thai-game-localization",
       "source": "./",
-      "description": "Thai game localization: rendering checks, fonts, ZWSP line breaking, validated translation pipeline, Ren'Py/Unity/GameMaker notes, and mod release without redistributing game text."
+      "description": "Thai game localization: rendering checks, fonts, ZWSP line breaking, validated translation pipeline, Ren'Py/Unity/GameMaker notes, drop-in Unity Mono loader (Doorstop + Cecil), and mod release without redistributing game text."
     }
   ]
 }

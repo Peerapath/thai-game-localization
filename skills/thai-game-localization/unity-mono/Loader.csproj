@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Runs inside the game's Mono (stripped mscorlib), started by Unity Doorstop before any game code. -->
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <AssemblyName>XInvaderThai.Loader</AssemblyName>
+    <RootNamespace>XInvaderThai.Loader</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <NoStdLib>true</NoStdLib>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <GameDir Condition="'$(GameDir)' == ''">C:\Games\YourGame</GameDir>
+    <ManagedDir>$(GameDir)\X Invader_Data\Managed</ManagedDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="mscorlib" HintPath="$(ManagedDir)\mscorlib.dll" Private="false" />
+    <Reference Include="System" HintPath="$(ManagedDir)\System.dll" Private="false" />
+    <Reference Include="System.Core" HintPath="$(ManagedDir)\System.Core.dll" Private="false" />
+    <Reference Include="Mono.Cecil" HintPath="..\vendor\Mono.Cecil.dll" Private="false" />
+  </ItemGroup>
+</Project>

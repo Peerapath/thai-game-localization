@@ -1,14 +1,14 @@
 ---
 name: thai-game-localization
-description: Use when translating or localizing a game, mod, visual novel or app UI into Thai, or making a Thai patch/translation mod (Ren'Py, Unity/TextMeshPro, GameMaker or any engine); when Thai text renders wrong (tone marks missing, overlapping or clipped, tofu boxes, no line wrapping, text overflowing boxes); when choosing Thai fonts, Thai word segmentation, PyThaiNLP or ZWSP; when shipping or releasing a translation mod (installer, Nexus Mods quarantine, not redistributing the game's text); or before starting any Thai translation work so the rendering check happens first.
+description: Use when translating or localizing a game, mod, visual novel or app UI into Thai, or making a Thai patch/translation mod (Ren'Py, Unity/TextMeshPro, GameMaker or any engine); when Thai text renders wrong (tone marks missing, overlapping or clipped, tofu boxes, no line wrapping, text overflowing boxes); when choosing Thai fonts, Thai word segmentation, PyThaiNLP or ZWSP; when shipping or releasing a translation mod (drop-in install without scripts, Unity Doorstop/BepInEx/Mono.Cecil loaders, installer, Nexus Mods quarantine, not redistributing the game's text); or before starting any Thai translation work so the rendering check happens first.
 ---
 
 # Thai game localization
 
-Knowledge from three shipped Thai translation mods: GameMaker (2,348 strings), Unity 6 / TMP
-(1,575 strings) and Ren'Py 8 (22,042 strings, all released or prepared for Nexus Mods).
-Full detail is in [PLAYBOOK.md](PLAYBOOK.md), written in Thai. Ren'Py reference code is in
-[renpy/](renpy/README.md).
+Knowledge from four shipped Thai translation mods: GameMaker (2,348 strings), Unity 6 IL2CPP / TMP
+(1,575 strings), Ren'Py 8 (22,042 strings) and Unity 2021 Mono / TMP 3.0 (2,289 strings, drop-in
+runtime mod). Full detail is in [PLAYBOOK.md](PLAYBOOK.md), written in Thai. Reference code:
+[renpy/](renpy/README.md) and [unity-mono/](unity-mono/README.md).
 
 ## Read this first
 
@@ -29,6 +29,7 @@ after the translation is done means redoing work.
 |---|---|---|
 | GameMaker | none | Bake marks into PUA glyphs, merge Thai into the game font (PLAYBOOK 1.3, 3) |
 | Unity 6 TMP | none | Bake PUA into the game's own font, patch every font copy (PLAYBOOK 7.5) |
+| Unity 2021 TMP 3.0 (Mono) | none | Ship a PUA-baked TTF, build a static SDF atlas at runtime via FontEngine (PLAYBOOK 7.7) |
 | Ren'Py 8 (Python 3) | HarfBuzz by default | No baking. `FontGroup` routes U+0E00–0E7F to a Thai font (PLAYBOOK 7.6) |
 
 ## The things that actually bite
@@ -42,10 +43,16 @@ after the translation is done means redoing work.
    must say they were modified. Read the `name` table before shipping. (3.2)
 5. **Broken variables and markup** → validate every batch before writing, fail the whole
    batch on one bad row. (4.3)
-6. **PUA collisions** → scan the cmap of every font in the game before picking a range. (7.5)
+6. **PUA collisions** → scan the cmap of every font in the game, including TTFs behind dynamic
+   TMP fonts, before picking a range. (7.5, 7.7)
 7. **Fonts hard-coded in screens** (chat, shop, the engine's own error/settings screens) show
    tofu even after the main UI works. Search every `font` reference, not only the GUI config.
-8. **Testing only the state you developed in.** A language that loads lazily works on your
+8. **Text overflowing its box.** Thai runs much longer than Korean/English. Guard at runtime:
+   auto-size overflowing Thai text down to 60%, never wrap a single word mid-word, skip boxes with
+   ContentSizeFitter. Add transliterations PyThaiNLP splits to the tokenizer word list. (7.7)
+9. **Format values that are icons.** `{0}` may become `<sprite=N>`: show the real values next to
+   each line in translation batches, or translators move icons to the wrong place. (7.7)
+10. **Testing only the state you developed in.** A language that loads lazily works on your
    machine (already set to Thai) and fails for a fresh player who starts in English. Test a
    fresh English start, switching language, return to main menu, save/load. (7.6)
 
@@ -68,6 +75,21 @@ after the translation is done means redoing work.
 - One English string with two meanings (a name and an item): switch the speaker's `name` in
   `config.change_language_callbacks`.
 
+## Unity Mono games (runtime mod)
+
+- **Drop-in, no installer:** Unity Doorstop (`winhttp.dll` + `doorstop_config.ini`) starts a loader
+  that patches `Assembly-CSharp.dll` **in memory** with Mono.Cecil and `Assembly.Load`s it before
+  Unity does. Nothing in the game changes; uninstall = delete 2 files + 1 folder. Doorstop's default
+  config targets BepInEx: check `target_assembly` when packaging. (PLAYBOOK 7.7, `unity-mono/`)
+- **Stripped mscorlib** (managed code stripping): BepInEx 5 fails (`Module.GetPEKind`); build
+  `net472` + `NoStdLib` against the game's own `Managed/mscorlib.dll`; Cecil 0.10.4 needs its
+  `StrongNameKeyPair.get_PublicKey` call replaced before `Write` works.
+- Look for a spare language slot the game already supports (BGDatabase `t_<lang>` column, Dialogue
+  System per-language fields) and hook the one function that picks it.
+- TMP 3.0 has no `CreateFontAsset(path)`: `FontEngine.LoadFontFace` + reflection on
+  `TryAddGlyphsToTexture` builds a static atlas. Legacy `UI.Text` can't draw PUA: un-bake for it.
+- Steam Cloud restores the save at launch: killing the game reverts settings you just changed.
+
 ## Process rules that paid off
 
 - **Only the strongest model writes Thai.** A cheap model once produced a Lao letter and a
@@ -80,6 +102,9 @@ after the translation is done means redoing work.
   fails the check.
 - **Never ship the game's own text.** Ship Thai keyed by a hash of the English and let the
   installer read the English from the player's files. Scan the release for leaked source text.
+- **No install script unless it is unavoidable.** Players should only copy files. Scripts get
+  quarantined, scare players and break on game updates. Use a loader/proxy DLL or the engine's own
+  file overrides first.
 - **Installers:** if the game bundles an interpreter (Ren'Py ships Python), run the installer
   with it: no user setup, no PowerShell. Nexus still quarantines `.bat`; answer with a file list
   plus SHA-256 and every path written. Check the game has a Nexus page before you plan the release.
@@ -93,11 +118,13 @@ after the translation is done means redoing work.
 4. pipeline + validator
 5. translate in batches
 6. build + test in the real game (fresh English start too)
-7. package, leak-scan, release
+7. package (drop-in if at all possible), leak-scan, test from a clean game folder, release
 ```
 
 ## Reference code
 
 - `renpy/` — full Ren'Py pipeline, setup file, language button, installer, test harness.
+- `unity-mono/` — Doorstop loader with in-memory Cecil patching, corlib checker/Cecil fix,
+  runtime TMP font atlas, overflow guard, drop-in packaging.
 - The GameMaker and Unity tools named in PLAYBOOK (`thaishape.py`, `fontmerge.py`,
   `segment.py`, `batch.py`, `gamefiles.py`) are described there but not included.

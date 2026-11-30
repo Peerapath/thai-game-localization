@@ -298,6 +298,11 @@ commit
 
 ### 6.2 ตัวติดตั้งที่แก้ไฟล์เกม
 
+> **ลองทำแบบไม่ต้องมีตัวติดตั้งก่อนเสมอ** (ผู้เล่นแค่คัดลอกไฟล์วาง) ตัวติดตั้งโดนสแกนกัก ผู้เล่นไม่กล้ารัน
+> และเกมอัปเดตแล้วมอดหาย ทางที่ใช้ได้จริง: Unity Mono → Doorstop + patch ในหน่วยความจำ (7.7),
+> Ren'Py → วางไฟล์ใน `game/`, เอนจินที่อ่านไฟล์ภาษาจากโฟลเดอร์ → วางไฟล์ภาษาตรง ๆ
+> ใช้ตัวติดตั้งเฉพาะเมื่อต้องแก้ไฟล์เกมจริง ๆ (bundle, data.win) หรือต้องอ่านข้อความเกมจากเครื่องผู้เล่น
+
 - **สำรองไฟล์เดิมก่อนแตะอะไรทั้งนั้น** และเก็บ SHA-256 ไว้ด้วย
 - เขียนแบบ atomic (เขียนไฟล์ชั่วคราวข้าง ๆ แล้ว replace) กันไฟล์พังครึ่งทางตอนไฟดับ
 - ล็อกกันรันซ้อน (เปิดไฟล์แบบ exclusive)
@@ -540,6 +545,97 @@ install.bat กับ install.ps1 อยู่โฟลเดอร์เดี�
 
 ---
 
+## 7.7 Unity Mono + mscorlib ถูก strip — บทเรียนจาก X Invader
+
+โปรเจกต์ที่สี่: X Invader (Unity 2021.3.8f1, **Mono** ไม่ใช่ IL2CPP, TMP 3.0, BGDatabase +
+PixelCrushers Dialogue System, 2,289 ข้อความ ต้นฉบับเกาหลี) มอดเป็นโค้ดที่รันในเกม ไม่ได้แก้ไฟล์ข้อมูล
+โค้ดอ้างอิงอยู่ใน `unity-mono/` ข้างสกิลนี้
+
+### ติดตั้งแบบวางไฟล์ ไม่ต้องรันอะไร (drop-in) — ทำแบบนี้เป็นค่าเริ่มต้น
+
+ตัวติดตั้ง (.exe/.bat/.ps1) ทำให้แจกยาก: โดนสแกนกัก ผู้เล่นกลัว เกมอัปเดตแล้วมอดหาย
+สำหรับเกม Unity Mono ใช้ **Unity Doorstop** (winhttp.dll proxy) + ตัวโหลดที่ patch ในหน่วยความจำ:
+
+```
+<เกม>/winhttp.dll              Unity Doorstop 4.x (LGPL 2.1, แจกแบบไม่แก้)
+<เกม>/doorstop_config.ini      target_assembly=XInvaderThai\XInvaderThai.Loader.dll
+<เกม>/XInvaderThai/            loader, Mono.Cecil, plugin, th.json, ฟอนต์, ใบอนุญาต
+ถอนการติดตั้ง = ลบ 2 ไฟล์ + 1 โฟลเดอร์ ไฟล์เกมไม่ถูกแตะเลย
+```
+
+- Doorstop เรียก `Doorstop.Entrypoint.Start()` ก่อนเกมโหลดโค้ด managed ใด ๆ
+- ตัวโหลดใช้ Cecil อ่าน `Assembly-CSharp.dll` แทรกการเรียก hook ต้นเมธอด แล้ว `Assembly.Load(bytes)`
+  พอ Unity ขอ Assembly-CSharp ก็ได้ตัวที่โหลดไว้แล้ว (ตรวจแล้วว่าใช้ได้กับ Unity 2021.3 Mono)
+- `AppDomain.AssemblyResolve` ชี้ Mono.Cecil และ plugin ไปที่โฟลเดอร์มอด ไม่ต้องคัดลอกอะไรเข้า `Managed`
+- ล้มเหลวเมื่อไหร่ให้ **ไม่โหลดอะไรเลย** เกมรันแบบเดิม แล้วเขียนเหตุผลลง `loader.log`
+- เกมอัปเดตแล้วมอดยังอยู่ เพราะไม่ได้แก้ไฟล์เกม ถ้าเมธอดที่ hook หายไปก็ล้มเงียบ ๆ ตามข้อบน
+- **`doorstop_config.ini` ที่มากับ Doorstop ชี้ไป BepInEx เป็นค่าเริ่มต้น** เคยแพ็กออกไปแบบนั้นแล้วมอดไม่ทำงาน
+  ให้สคริปต์แพ็กตรวจบรรทัด `target_assembly` ทุกครั้ง
+- ทดสอบแบบผู้เล่นจริง: ลบมอดออกหมด ตรวจ SHA-256 ของ Assembly-CSharp ว่าเป็นของเดิม แตก zip ลงเกม เปิดเกม
+- เกม IL2CPP ใช้วิธีนี้ไม่ได้ (ไม่มี Assembly-CSharp.dll) ต้องแก้ไฟล์ข้อมูลแบบ 7.5
+
+### mscorlib ของเกมถูก strip (managed code stripping)
+
+- **BepInEx 5 ล้ม** ใน preloader: `MissingMethodException: Module.GetPEKind` ไม่ต้องเสียเวลาแก้
+- plugin ที่ build เป็น netstandard ต้องใช้ `netstandard.dll` ซึ่งเกมไม่มี → build เป็น `net472` +
+  `NoStdLib` + อ้าง `mscorlib/System/System.Core` **ของเกมเอง** จาก `<Game>_Data/Managed`
+  (ใส่ `GenerateTargetFrameworkAttribute=false`) API ที่ไม่มีจะคอมไพล์ไม่ผ่านเลย ดีกว่าไปพังตอนรัน
+- ที่หายไปจริงในเกมนี้: `File.ReadAllText(path, enc)`, `File.ReadAllLines`, `InvalidDataException`,
+  `SortedDictionary` → เขียนตัวช่วยเอง
+- dll ที่คอมไพล์ไว้แล้ว (เช่น Mono.Cecil) ตรวจด้วย `cecilcheck <dll> <Managed>` ว่าเรียกเมธอดที่ไม่มีหรือเปล่า
+- **Mono.Cecil 0.10.4: `ModuleDefinition.Write` ล้ม** เพราะ `StrongNameKeyPair.get_PublicKey` ไม่มี
+  แก้ด้วย `cecilcheck fix` (เปลี่ยน call เป็น `pop; ldnull`) แล้วแจก Cecil ตัวที่แก้ (MIT, ระบุการแก้ในใบอนุญาต)
+  ที่เหลือ (`AssemblyName.HashAlgorithm`, `Directory.GetParent`, PDB) ไม่ถูกเรียกตอนอ่าน/เขียนจาก stream
+
+### ช่องข้อความ
+
+- **BGDatabase**: ตารางมีคอลัมน์ต่อภาษา (`t_english`, `t_korean`, `t_russian`...) และเกมเลือกคอลัมน์ผ่าน
+  ฟังก์ชันเดียว (`Get_langage_id`) → hook ให้คืนคอลัมน์ภาษาที่ไม่ใช้ (`t_russian`) แล้วเติมไทยลงคอลัมน์นั้น
+  ตอนโหลด แถวที่ไม่มีคำแปลเติมอังกฤษ คีย์ = `ตาราง/ชื่อแถว` หรือ `ตาราง/#ลำดับ` ถ้าชื่อว่าง/ซ้ำ
+  hook `BGRepo.OnLoad` ด้วย เพราะเกมโหลดฐานข้อมูลใหม่ได้
+- **PixelCrushers Dialogue System**: ฟิลด์ต่อภาษา `en`/`ko`/`Display Name en` → เพิ่มฟิลด์ `th` ในทุก
+  DialogueDatabase + `masterDatabase` แล้ว `DialogueManager.SetLanguage("th")`
+  ชื่อตัวละครที่แสดงอ่านผ่าน Lua ต้อง `DialogueLua.SetActorField` ด้วย ไม่งั้นชื่อยังเป็นอังกฤษ
+- รายการภาษาในหน้าตั้งค่าเป็น static list (`support_languages`) ต่อท้าย "Thai" ปุ่มลูกศรก็วนไปถึงเอง
+- ป้ายที่ฝังใน prefab (ไม่ผ่านฐานข้อมูล) → ตาราง UI คีย์เป็น **FNV-1a 64 ของข้อความอังกฤษ**
+  ไม่ต้องแจกข้อความอังกฤษ ไล่แทนทุก TMP_Text ตอนโหลดฉากและตอนเปลี่ยนภาษา
+
+### ฟอนต์ใน TMP 3.0 (Unity 2021)
+
+- TMP 3.0 **ไม่มี `TMP_FontAsset.CreateFontAsset(path)`** และสร้าง `Font` จากไฟล์ตอนรันไม่ได้
+  → `FontEngine.LoadFontFace(path, 72, 0)` + เรียก `FontEngine.TryAddGlyphsToTexture` (internal) ด้วย reflection
+  เรนเดอร์ทุก glyph ลง atlas SDF แบบ static (2048×1024 พอสำหรับไทย + PUA ~160 ตัว, ~100 ms)
+  แล้วต่อเป็นตัวแรกใน fallback ของทุก font asset และ `TMP_Settings.fallbackFontAssets`
+- ช่วง PUA ต้องสแกน **ฟอนต์ dynamic ที่เกมพกเป็น TTF** ด้วย (เกมนี้: GodoB ใช้ E001–E47E, F805–F84F,
+  Bungee ใช้ E100–E25E) → ใช้ U+E500–F6BF
+- ข้อความ legacy `UnityEngine.UI.Text` ใช้ฟอนต์ OS ที่ไม่มี glyph PUA → วรรณยุกต์หาย ("ตงค่า")
+  ส่ง map `unbake` (PUA → อักษรไทยเดิม) ใน th.json แล้วแปลงกลับเป็นไทยธรรมดาเฉพาะ UI.Text
+
+### ข้อความล้นกรอบ — FitGuard
+
+กรอบของเกมวางไว้สำหรับภาษาเดิม ไทยยาวกว่าเกาหลีมาก ตรวจทุก TMP_Text ที่มีไทยวินาทีละ 2 ครั้ง (เฉพาะที่ข้อความเปลี่ยน):
+- ตัดบรรทัดมากกว่าจำนวนบรรทัดที่เขียนไว้ และสูงเกินกรอบ หรือบรรทัดเดียวที่กว้างเกินกรอบ
+  → เปิด auto-size ระหว่างขนาดเดิมถึง 60%
+- คำเดียว (ไม่มีช่องว่าง/ZWSP) → ปิด word wrap ก่อน ไม่งั้น "หรือ" กลายเป็น "หรื/อ"
+- ข้ามกรอบที่มี ContentSizeFitter (ขยายตามข้อความอยู่แล้ว) และที่ auto-size อยู่แล้ว
+- คำทับศัพท์ที่ PyThaiNLP ตัดกลางคำ ("รู|น", "ดา|เม|จ") → เพิ่มลง `words.txt` ของ tokenizer
+
+### การแปล
+
+- ค่าที่เกมแทนลงข้อความ (`{0}`) อาจเป็น **ไอคอน** (`<sprite=N>`) ไม่ใช่ตัวเลข → ไฟล์ชุดแปลต้องโชว์ค่าจริง
+  (VALS) ให้ผู้แปล ไม่งั้นไอคอนถูกย้ายไปผิดที่ เช่น ไปอยู่หลังคำว่าดาเมจ
+- ต้นฉบับเกาหลี: ดูเกาหลีประกอบเพื่อเพศ/น้ำเสียงตัวละคร แต่ตัวเลขยึดอังกฤษ (วาลิเดตเทียบกับอังกฤษ)
+
+### ทดสอบ
+
+- **Steam Cloud คืนเซฟตอนเปิดเกม**: kill เกมแล้วค่าภาษาที่เพิ่งเปลี่ยนหาย ให้ออกจากเมนูเกม
+  หรือแก้เซฟ (ES3 = JSON ธรรมดา) ตอนเกมปิด
+- ปุ่มดีบักเปิดเฉพาะเมื่อ `DumpText=true`: F8 อมตะ, F9 เติม EXP → เห็นหน้าเลือกสกิล/เลเวลอัปได้ทันที
+- กดปุ่มในเกมด้วย `keybd_event` (SendKeys ไม่เข้า Unity) และคลิกด้วย `mouse_event`
+- ไฟล์ที่เกมเปิดอยู่ (winhttp.dll, ไฟล์ log) เขียนทับ/ลบไม่ได้ → ปิดเกมก่อน deploy ไม่งั้นได้ build เก่าแบบไม่รู้ตัว
+
+---
+
 ## 8. สรุปสั้น ๆ ถ้าอ่านได้แค่หัวข้อเดียว
 
 1. **พิสูจน์การแสดงผลก่อนแปล** — ใส่ "ที่ ปี่ ฝี ปู่" เข้าเกมวันแรก
@@ -556,6 +652,9 @@ install.bat กับ install.ps1 อยู่โฟลเดอร์เดี�
 12. ทดสอบจากสถานะผู้เล่นใหม่ (เปิดเกมเป็นภาษาอังกฤษ) + กลับเมนูหลัก + เซฟ ไม่ใช่แค่สถานะที่พัฒนาอยู่
 13. งานใหญ่: STYLE.md ไฟล์เดียว, งานรอดบนดิสก์, รันใหม่เฉพาะชุดที่ขาด, ปรับศัพท์ที่สะกดต่างกันก่อน build
 14. ถ้าเกมแจก runtime มาเอง (Ren'Py = Python) ให้ตัวติดตั้งใช้ตัวนั้น
+15. ทำมอดแบบวางไฟล์ ไม่ต้องรันสคริปต์ ก่อนคิดถึงตัวติดตั้ง (Unity Mono: Doorstop + Cecil ในหน่วยความจำ)
+16. Unity Mono ที่ strip mscorlib: build plugin กับ mscorlib ของเกมเอง, BepInEx ใช้ไม่ได้, Cecil ต้องแก้ 1 จุด
+17. กันข้อความล้นกรอบตอนรัน (auto-size ลงถึง 60%, คำเดียวห้ามตัดกลางคำ) แทนการไล่ย่อคำแปลทีละบรรทัด
 
 ---
 
@@ -574,3 +673,5 @@ install.bat กับ install.ps1 อยู่โฟลเดอร์เดี�
 - `tools/batch.py` — export/apply พร้อมวาลิเดต
 
 โปรเจกต์ Ren'Py: โค้ดอ้างอิงอยู่ใน `renpy/` ข้างไฟล์นี้ (ดู `renpy/README.md`)
+
+โปรเจกต์ Unity Mono (X Invader): โค้ดอ้างอิงอยู่ใน `unity-mono/` (ดู `unity-mono/README.md`)
